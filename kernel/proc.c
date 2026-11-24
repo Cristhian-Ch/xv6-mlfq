@@ -470,16 +470,37 @@ scheduler(void)
     intr_on();
     intr_off();
 
+    // --- MLFQ (Persona A) ---
+    // Paso 1: buscar al mejor candidato, sin ejecutarlo todavia.
+    // Se revisa Q0, luego Q1, luego Q2, y nos quedamos con la primera
+    // cola que tenga algun RUNNABLE. Dentro de esa cola gana el de
+    // menor enq_time (el que llego primero: FIFO).
+    struct proc *best = 0;
+    for (int q = 0; q < NQUEUE && best == 0; q++) {
+      uint64 min = ~0ULL;
+      for (p = proc; p < &proc[NPROC]; p++) {
+        acquire(&p->lock);
+        if (p->state == RUNNABLE && p->queue == q && p->enq_time < min) {
+          min = p->enq_time;
+          best = p;
+        }
+        release(&p->lock);
+      }
+    }
+
     int found = 0;
-    for (p = proc; p < &proc[NPROC]; p++) {
-      acquire(&p->lock);
-      if (p->state == RUNNABLE) {
+    if (best) {
+      // Paso 2: tomar el lock del elegido y ejecutarlo.
+      acquire(&best->lock);
+      // Se vuelve a comprobar el estado: entre la busqueda (donde se
+      // solto el lock) y este acquire, otra CPU pudo haberlo tomado.
+      if (best->state == RUNNABLE) {
         // Switch to chosen process.  It is the process's job
         // to release its lock and then reacquire it
         // before jumping back to us.
-        p->state = RUNNING;
-        c->proc = p;
-        swtch(&c->context, &p->context);
+        best->state = RUNNING;
+        c->proc = best;
+        swtch(&c->context, &best->context);
 
         // Don't re-enable interrupts on release.
         mycpu()->intena = 0;
@@ -489,7 +510,7 @@ scheduler(void)
         c->proc = 0;
         found = 1;
       }
-      release(&p->lock);
+      release(&best->lock);
     }
     if (found == 0) {
       // nothing to run; stop running on this core until an interrupt.
