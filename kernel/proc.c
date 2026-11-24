@@ -488,7 +488,6 @@ scheduler(void)
       }
     }
 
-    int found = 0;
     if (best) {
       // Paso 2: tomar el lock del elegido y ejecutarlo.
       acquire(&best->lock);
@@ -508,11 +507,13 @@ scheduler(void)
         // Process is done running for now.
         // It should have changed its p->state before coming back.
         c->proc = 0;
-        found = 1;
       }
       release(&best->lock);
     }
-    if (found == 0) {
+    // Solo se duerme la CPU (wfi) si NO habia ningun RUNNABLE. Si habia
+    // uno pero otra CPU se lo llevo primero, se vuelve a buscar de
+    // inmediato en vez de dormir hasta la siguiente interrupcion.
+    if (best == 0) {
       // nothing to run; stop running on this core until an interrupt.
       asm volatile("wfi");
     }
