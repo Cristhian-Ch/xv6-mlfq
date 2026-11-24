@@ -18,6 +18,21 @@ struct spinlock pid_lock;
 extern void forkret(void);
 static void freeproc(struct proc *p);
 
+// Contador global para el orden FIFO. Cada vez que un proceso pasa a
+// RUNNABLE recibe el siguiente numero: el que tiene menor numero llego
+// primero a su cola y es el que debe correr primero.
+static uint64 enq_counter = 0;
+
+// Marca a p como "recien encolado": entra al final de su cola.
+// Se llama justo despues de p->state = RUNNABLE, con p->lock tomado.
+// __sync_fetch_and_add es atomico, asi que dos CPUs nunca reciben el
+// mismo numero.
+static void
+enqueue(struct proc *p)
+{
+  p->enq_time = __sync_fetch_and_add(&enq_counter, 1);
+}
+
 extern char trampoline[]; // trampoline.S
 
 // helps ensure that wakeups of wait()ing
@@ -238,6 +253,7 @@ userinit(void)
   p->cwd = namei("/");
 
   p->state = RUNNABLE;
+  enqueue(p);
 
   release(&p->lock);
 }
@@ -311,6 +327,7 @@ kfork(void)
 
   acquire(&np->lock);
   np->state = RUNNABLE;
+  enqueue(np);
   release(&np->lock);
 
   return pid;
@@ -515,6 +532,7 @@ yield(void)
   struct proc *p = myproc();
   acquire(&p->lock);
   p->state = RUNNABLE;
+  enqueue(p); // vuelve al final de su cola
   sched();
   release(&p->lock);
 }
@@ -600,6 +618,7 @@ wakeup(void *chan)
       // go to sleep, also set it back to RUNNING.
       if (p->state == SLEEPING) {
         p->state = RUNNABLE;
+        enqueue(p); // al despertar entra al final de su cola
       }
     }
     release(&p->lock);
@@ -624,6 +643,7 @@ kkill(int pid)
       if (p->state == SLEEPING) {
         // Wake process from sleep().
         p->state = RUNNABLE;
+        enqueue(p);
       }
       release(&p->lock);
       return 0;
