@@ -146,6 +146,18 @@ found:
   p->context.ra = (uint64)forkret;
   p->context.sp = p->kstack + PGSIZE;
 
+  // --- MLFQ (Persona A): valores iniciales de un proceso nuevo ---
+  // todo proceso nuevo empieza en Q0 (la cola de mayor prioridad)
+  p->queue = 0;
+  // todavia no ha gastado nada de su quantum
+  p->qticks = 0;
+  // aun no uso CPU en ninguna cola
+  p->ticks[0] = p->ticks[1] = p->ticks[2] = 0;
+  // el tiempo total en CPU empieza en 0
+  p->rtime = 0;
+  // OJO: ctime lo pone Jose (Persona B) en otra linea, aqui no se toca.
+  // enq_time NO se pone aqui: se asigna cuando el proceso pasa a RUNNABLE.
+
   return p;
 }
 
