@@ -81,8 +81,9 @@ usertrap(void)
   if (killed(p))
     kexit(-1);
 
-  // give up the CPU if this is a timer interrupt.
-  if (which_dev == 2)
+  // timer interrupt: MLFQ cobra un tick al proceso y decide si debe ceder
+  // la CPU (quantum agotado o hay un proceso de mayor prioridad).
+  if (which_dev == 2 && mlfq_tick(p))
     yield();
 
   prepare_return();
@@ -153,8 +154,9 @@ kerneltrap()
     panic("kerneltrap");
   }
 
-  // give up the CPU if this is a timer interrupt.
-  if (which_dev == 2 && myproc() != 0)
+  // timer interrupt: igual que en usertrap(), pero para un proceso que
+  // estaba ejecutando codigo del kernel.
+  if (which_dev == 2 && myproc() != 0 && mlfq_tick(myproc()))
     yield();
 
   // the yield() may have caused some traps to occur,
@@ -170,7 +172,13 @@ clockintr()
     acquire(&tickslock);
     ticks++;
     wakeup(&ticks);
+    int boost = (ticks % BOOSTTICKS == 0);
     release(&tickslock);
+
+    // MLFQ anti-inanicion: cada BOOSTTICKS (100) ticks globales todos
+    // los procesos regresan a Q0.
+    if (boost)
+      mlfq_boost();
   }
 
   // ask for the next timer interrupt. this also clears
