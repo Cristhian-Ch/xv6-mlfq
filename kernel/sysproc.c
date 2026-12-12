@@ -110,3 +110,17 @@ sys_uptime(void)
   release(&tickslock);
   return xticks;
 }
+
+// int getpinfo(int pid, struct pinfo *info)
+// Copia a *info las metricas MLFQ del proceso pid (queue, ticks[3],
+// ctime, etime, rtime). pid 0 = el proceso que llama.
+uint64
+sys_getpinfo(void)
+{
+  int pid;
+  uint64 addr;
+
+  argint(0, &pid);
+  argaddr(1, &addr);
+  return kgetpinfo(pid, addr);
+}

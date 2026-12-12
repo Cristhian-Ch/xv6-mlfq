@@ -5,6 +5,7 @@
 #include "spinlock.h"
 #include "proc.h"
 #include "defs.h"
+#include "pstat.h"
 
 struct cpu cpus[NCPU];
 
@@ -25,6 +26,90 @@ extern char trampoline[]; // trampoline.S
 // memory model when using p->parent.
 // must be acquired before any p->lock.
 struct spinlock wait_lock;
+
+// ---------------------------------------------------------------------
+// MLFQ (Multilevel Feedback Queue): 3 colas, quantum 1, 2 y 4 ticks.
+// ---------------------------------------------------------------------
+
+// Quantum (en ticks de reloj) de cada cola: Q0 = 1, Q1 = 2, Q2 = 4.
+static const int quantum[NQUEUE] = {1, 2, 4};
+
+// Contador global de llegadas: cada vez que un proceso entra a una cola
+// (queda RUNNABLE por primera vez, despierta, o agota su quantum) recibe
+// el siguiente numero en p->enq_time. Dentro de una cola gana el RUNNABLE
+// con menor enq_time, que es el FIFO.
+static uint64 mlfq_seq;
+
+static uint64
+mlfq_stamp(void)
+{
+  return __sync_fetch_and_add(&mlfq_seq, 1);
+}
+
+// Hay algun proceso RUNNABLE en una cola de mayor prioridad que q?
+// No se debe llamar con ningun p->lock tomado.
+static int
+higher_runnable(int q)
+{
+  struct proc *p;
+  int found = 0;
+
+  for (p = proc; p < &proc[NPROC] && !found; p++) {
+    acquire(&p->lock);
+    if (p->state == RUNNABLE && p->queue < q)
+      found = 1;
+    release(&p->lock);
+  }
+  return found;
+}
+
+// Se llama desde la interrupcion de reloj para el proceso p que esta
+// corriendo en esta CPU. Cobra un tick a p y devuelve 1 si p debe ceder
+// la CPU ahora:
+//   - agoto el quantum de su cola: baja de cola (Q0->Q1->Q2; en Q2 sigue
+//     en Q2, Round-Robin) y va al final de su cola, o
+//   - hay un RUNNABLE en una cola de mayor prioridad (desalojo); en ese
+//     caso conserva su lugar y su quantum restante.
+int
+mlfq_tick(struct proc *p)
+{
+  int resched = 0, q;
+
+  acquire(&p->lock);
+  p->rtime++;
+  p->ticks[p->queue]++;
+  p->qticks++;
+  if (p->qticks >= quantum[p->queue]) {
+    if (p->queue < NQUEUE - 1)
+      p->queue++;
+    p->qticks = 0;
+    p->enq_time = mlfq_stamp();
+    resched = 1;
+  }
+  q = p->queue;
+  release(&p->lock);
+
+  if (!resched && higher_runnable(q))
+    resched = 1;
+  return resched;
+}
+
+// Priority boost anti-inanicion: todos los procesos activos vuelven a Q0.
+// Los contadores ticks[] son estadisticas acumuladas y no se tocan.
+void
+mlfq_boost(void)
+{
+  struct proc *p;
+
+  for (p = proc; p < &proc[NPROC]; p++) {
+    acquire(&p->lock);
+    if (p->state != UNUSED) {
+      p->queue = 0;
+      p->qticks = 0;
+    }
+    release(&p->lock);
+  }
+}
 
 // Allocate a page for each process's kernel stack.
 // Map it high in memory, followed by an invalid
@@ -124,6 +209,15 @@ allocproc(void)
 found:
   p->pid = allocpid();
   p->state = USED;
+
+  // MLFQ: todo proceso nuevo inicia en Q0 con sus contadores en cero.
+  p->queue = 0;
+  p->qticks = 0;
+  p->ticks[0] = p->ticks[1] = p->ticks[2] = 0;
+  p->enq_time = 0;
+  p->ctime = ticks;
+  p->etime = 0;
+  p->rtime = 0;
 
   // Allocate a trapframe page.
   if ((p->trapframe = (struct trapframe *)kalloc()) == 0) {
@@ -237,6 +331,7 @@ userinit(void)
 
   p->cwd = namei("/");
 
+  p->enq_time = mlfq_stamp();
   p->state = RUNNABLE;
 
   release(&p->lock);
@@ -310,6 +405,7 @@ kfork(void)
   release(&wait_lock);
 
   acquire(&np->lock);
+  np->enq_time = mlfq_stamp();
   np->state = RUNNABLE;
   release(&np->lock);
 
@@ -367,6 +463,7 @@ kexit(int status)
   acquire(&p->lock);
 
   p->xstate = status;
+  p->etime = ticks;
   p->state = ZOMBIE;
 
   release(&wait_lock);
@@ -453,31 +550,50 @@ scheduler(void)
     intr_on();
     intr_off();
 
-    int found = 0;
+    // MLFQ: buscar el RUNNABLE de la cola no vacia de mayor prioridad
+    // (Q0 antes que Q1, Q1 antes que Q2); dentro de la cola, el que
+    // llego primero (menor enq_time, FIFO).
+    struct proc *best = 0;
+    int bq = NQUEUE;
+    uint64 bt = 0;
     for (p = proc; p < &proc[NPROC]; p++) {
       acquire(&p->lock);
-      if (p->state == RUNNABLE) {
-        // Switch to chosen process.  It is the process's job
-        // to release its lock and then reacquire it
-        // before jumping back to us.
-        p->state = RUNNING;
-        c->proc = p;
-        swtch(&c->context, &p->context);
-
-        // Don't re-enable interrupts on release.
-        mycpu()->intena = 0;
-
-        // Process is done running for now.
-        // It should have changed its p->state before coming back.
-        c->proc = 0;
-        found = 1;
+      if (p->state == RUNNABLE &&
+          (p->queue < bq || (p->queue == bq && p->enq_time < bt))) {
+        best = p;
+        bq = p->queue;
+        bt = p->enq_time;
       }
       release(&p->lock);
     }
-    if (found == 0) {
+
+    if (best == 0) {
       // nothing to run; stop running on this core until an interrupt.
       asm volatile("wfi");
+      continue;
     }
+
+    // Otra CPU pudo haberse llevado a best mientras buscabamos: se
+    // vuelve a comprobar con el lock tomado (si ya no esta RUNNABLE,
+    // simplemente se repite la busqueda).
+    p = best;
+    acquire(&p->lock);
+    if (p->state == RUNNABLE) {
+      // Switch to chosen process.  It is the process's job
+      // to release its lock and then reacquire it
+      // before jumping back to us.
+      p->state = RUNNING;
+      c->proc = p;
+      swtch(&c->context, &p->context);
+
+      // Don't re-enable interrupts on release.
+      mycpu()->intena = 0;
+
+      // Process is done running for now.
+      // It should have changed its p->state before coming back.
+      c->proc = 0;
+    }
+    release(&p->lock);
   }
 }
 
@@ -577,6 +693,9 @@ sleep(void)
 
   acquire(&p->lock);
   if (p->chan != 0) {
+    // MLFQ: cede la CPU voluntariamente antes de agotar su quantum;
+    // mantiene su cola y su contador de quantum se reinicia.
+    p->qticks = 0;
     p->state = SLEEPING;
     sched();
   }
@@ -599,6 +718,7 @@ wakeup(void *chan)
       // If this waiting process has gotten so far as to actually
       // go to sleep, also set it back to RUNNING.
       if (p->state == SLEEPING) {
+        p->enq_time = mlfq_stamp();
         p->state = RUNNABLE;
       }
     }
@@ -623,6 +743,7 @@ kkill(int pid)
       p->killed = 1;
       if (p->state == SLEEPING) {
         // Wake process from sleep().
+        p->enq_time = mlfq_stamp();
         p->state = RUNNABLE;
       }
       release(&p->lock);
@@ -682,6 +803,46 @@ either_copyin(void *dst, int user_src, uint64 src, uint64 len)
   }
 }
 
+// Llena *info con las metricas del proceso pid (pid 0 = el proceso que
+// llama) y las copia a la direccion de usuario addr. Un proceso ZOMBIE
+// todavia se puede consultar hasta que su padre haga wait().
+// Devuelve 0 si todo salio bien, -1 si no existe o si falla la copia.
+int
+kgetpinfo(int pid, uint64 addr)
+{
+  struct proc *p, *me = myproc();
+  struct pinfo info;
+  int found = 0;
+
+  if (pid == 0)
+    pid = me->pid;
+
+  for (p = proc; p < &proc[NPROC]; p++) {
+    acquire(&p->lock);
+    if (p->state != UNUSED && p->pid == pid) {
+      info.pid = p->pid;
+      info.state = p->state;
+      info.queue = p->queue;
+      info.ticks[0] = p->ticks[0];
+      info.ticks[1] = p->ticks[1];
+      info.ticks[2] = p->ticks[2];
+      info.ctime = p->ctime;
+      info.etime = p->etime;
+      info.rtime = p->rtime;
+      safestrcpy(info.name, p->name, sizeof(info.name));
+      found = 1;
+    }
+    release(&p->lock);
+    if (found)
+      break;
+  }
+  if (!found)
+    return -1;
+  if (copyout(me->pagetable, me->sz, addr, (char *)&info, sizeof(info)) < 0)
+    return -1;
+  return 0;
+}
+
 // Print a process listing to console.  For debugging.
 // Runs when user types ^P on console.
 // No lock to avoid wedging a stuck machine further.
@@ -701,7 +862,8 @@ procdump(void)
   struct proc *p;
   char *state;
 
-  printk("\n");
+  printk("\n[MLFQ] tick global = %u\n", ticks);
+  printk("PID\tSTATE\tQUEUE\tT0\tT1\tT2\tCTIME\tRTIME\tETIME\tNAME\n");
   for (p = proc; p < &proc[NPROC]; p++) {
     if (p->state == UNUSED)
       continue;
@@ -709,7 +871,9 @@ procdump(void)
       state = states[p->state];
     else
       state = "???";
-    printk("%d %s %s", p->pid, state, p->name);
+    printk("%d\t%s\t%d\t%d\t%d\t%d\t%u\t%u\t%u\t%s", p->pid, state, p->queue,
+           p->ticks[0], p->ticks[1], p->ticks[2], p->ctime, p->rtime, p->etime,
+           p->name);
     printk("\n");
   }
 }
