@@ -102,17 +102,17 @@ struct proc {
   struct inode *cwd;           // Current directory
   char name[16];               // Process name (debugging)
 
-// Agregado para proyecto
+  // Agregado para proyecto
 
-  int queue;                   // cola en la que esta el proceso: 0 (alta), 1 o 2 (baja)
-  int ticks[3];                // ticks de CPU que ha usado en cada cola (ticks[0], [1], [2])
-  int qticks;                  // ticks usados dentro de su quantum actual; al llegar al
-                               // quantum de su cola, baja de cola y se reinicia en 0
-  uint64 enq_time;             // numero de llegada a la cola: sirve para el FIFO, gana
-                               // el RUNNABLE con menor enq_time dentro de su cola
-  uint ctime;                  // tick en que se creo el proceso   (lo asigna Jose)
-  uint etime;                  // tick en que termino el proceso   (lo asigna Jose)
-  uint rtime;                  // ticks totales que estuvo en CPU  (lo suma mlfq_tick, A)
+  int queue;    // cola en la que esta el proceso: 0 (alta), 1 o 2 (baja)
+  int ticks[3]; // ticks de CPU que ha usado en cada cola (ticks[0], [1], [2])
+  int qticks;   // ticks usados dentro de su quantum actual; al llegar al
+                // quantum de su cola, baja de cola y se reinicia en 0
+  uint64 enq_time; // numero de llegada a la cola: sirve para el FIFO, gana
+                   // el RUNNABLE con menor enq_time dentro de su cola
+  uint ctime;      // tick en que se creo el proceso   (lo asigna Jose)
+  uint etime;      // tick en que termino el proceso   (lo asigna Jose)
+  uint rtime;      // ticks totales que estuvo en CPU  (lo suma mlfq_tick, A)
 };
 
 // Cantidad de colas del MLFQ (Q0, Q1, Q2). Los quantums (1, 2 y 4 ticks)

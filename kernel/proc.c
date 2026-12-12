@@ -860,8 +860,8 @@ procdump(void)
     else
       state = "???";
     printk("%d\t%s\t%d\t%d\t%d\t%d\t%u\t%u\t%u\t%s", p->pid, state, p->queue,
-           p->ticks[0], p->ticks[1], p->ticks[2], p->ctime, p->rtime,
-           p->etime, p->name);
+           p->ticks[0], p->ticks[1], p->ticks[2], p->ctime, p->rtime, p->etime,
+           p->name);
     printk("\n");
   }
 }

@@ -68,7 +68,8 @@ child(int which, int n)
   exit(0);
 }
 
-static char *names[] = {"", "Hijo 1 (CPU-bound largo) ", "Hijo 2 (CPU-bound corto) ",
+static char *names[] = {"", "Hijo 1 (CPU-bound largo) ",
+                        "Hijo 2 (CPU-bound corto) ",
                         "Hijo 3 (interactivo / E-S)"};
 
 int
@@ -96,7 +97,8 @@ main(int argc, char *argv[])
     }
   }
 
-  printf("mlfqtest: inicio en tick %d (hijo 1 = %d ticks de CPU)\n", uptime(), n);
+  printf("mlfqtest: inicio en tick %d (hijo 1 = %d ticks de CPU)\n", uptime(),
+         n);
 
   for (i = 1; i <= 3; i++) {
     pid[i] = fork();
@@ -133,14 +135,12 @@ main(int argc, char *argv[])
 
   // Verificacion contra la teoria (solo valida sin priority boost).
   if (n + 10 < 100) {
-    int ok1 = pi[1].ticks[0] == 1 && pi[1].ticks[1] == 2 &&
-              pi[1].ticks[2] == n - 3;
-    int ok2 = pi[2].ticks[0] == 1 && pi[2].ticks[1] == 1 &&
-              pi[2].ticks[2] == 0;
-    int ok3 = pi[3].ticks[1] == 0 && pi[3].ticks[2] == 0 &&
-              pi[3].queue == 0;
-    printf("\nEsperado Hijo 1: ticks[0]=1 ticks[1]=2 ticks[2]=%d -> %s\n", n - 3,
-           ok1 ? "OK" : "FALLO");
+    int ok1 =
+      pi[1].ticks[0] == 1 && pi[1].ticks[1] == 2 && pi[1].ticks[2] == n - 3;
+    int ok2 = pi[2].ticks[0] == 1 && pi[2].ticks[1] == 1 && pi[2].ticks[2] == 0;
+    int ok3 = pi[3].ticks[1] == 0 && pi[3].ticks[2] == 0 && pi[3].queue == 0;
+    printf("\nEsperado Hijo 1: ticks[0]=1 ticks[1]=2 ticks[2]=%d -> %s\n",
+           n - 3, ok1 ? "OK" : "FALLO");
     printf("Esperado Hijo 2: ticks[0]=1 ticks[1]=1 ticks[2]=0  -> %s\n",
            ok2 ? "OK" : "FALLO");
     printf("Esperado Hijo 3: siempre en Q0 (ticks[1]=0 ticks[2]=0) -> %s\n",
