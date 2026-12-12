@@ -102,19 +102,27 @@ struct proc {
   struct inode *cwd;           // Current directory
   char name[16];               // Process name (debugging)
 
-  // Agregado para proyecto
+  // --- MLFQ (Unidad 2) - Persona A ---
+  // Contrato con Jose (Persona B): no quitar ni renombrar estos campos,
+  // porque su getpinfo() y su procdump() los leen.
 
-  int queue;    // cola en la que esta el proceso: 0 (alta), 1 o 2 (baja)
-  int ticks[3]; // ticks de CPU que ha usado en cada cola (ticks[0], [1], [2])
-  int qticks;   // ticks usados dentro de su quantum actual; al llegar al
-                // quantum de su cola, baja de cola y se reinicia en 0
-  uint64 enq_time; // numero de llegada a la cola: sirve para el FIFO, gana
-                   // el RUNNABLE con menor enq_time dentro de su cola
-  uint ctime;      // tick en que se creo el proceso   (lo asigna Jose)
-  uint etime;      // tick en que termino el proceso   (lo asigna Jose)
-  uint rtime;      // ticks totales que estuvo en CPU  (lo suma mlfq_tick, A)
+  // cola actual: 0 (alta), 1 o 2 (baja)
+  int queue;
+  // ticks de CPU usados en cada cola: ticks[0], ticks[1], ticks[2]
+  int ticks[3];
+  // ticks usados dentro del quantum actual; al llegar al quantum de su
+  // cola, el proceso baja de cola y qticks vuelve a 0
+  int qticks;
+  // orden de llegada a la cola (FIFO): gana el menor enq_time
+  uint64 enq_time;
+  // tick en que se creo el proceso (lo asigna Jose)
+  uint ctime;
+  // tick en que termino el proceso (lo asigna Jose)
+  uint etime;
+  // ticks totales en CPU (lo incrementa mlfq_tick, Persona A)
+  uint rtime;
 };
 
-// Cantidad de colas del MLFQ (Q0, Q1, Q2). Los quantums (1, 2 y 4 ticks)
-// se definen en proc.c.
+// Cantidad de colas del MLFQ (Q0, Q1, Q2).
+// Los quantums (1, 2 y 4 ticks) se definen en proc.c.
 #define NQUEUE 3
